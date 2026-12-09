@@ -66,7 +66,7 @@ func (v *peerCertificateVerifier) Verify(rawCertificates [][]byte) error {
 	}
 	verifiedChain, err := v.verifyCertificateChain(rawCertificates, peerCertificates)
 	if err != nil {
-		return err
+		return untrustedPeerCertificate(peerCertificates[0], false, err) //H
 	}
 	err = enforceCertificateProfile(verifiedChain, v.options.CertificateProfile)
 	if err != nil {
@@ -789,7 +789,7 @@ func verifyPeerFingerprint(peerCertificate *x509.Certificate, expectedFingerprin
 	if slices.Contains(expectedFingerprints, actualFingerprint) {
 		return nil
 	}
-	return E.New("peer fingerprint mismatch")
+	return untrustedPeerCertificate(peerCertificate, true, E.New("peer fingerprint mismatch")) //H
 }
 
 func computeCertificateFingerprint(rawCertificate []byte) string {
