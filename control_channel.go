@@ -2,6 +2,7 @@ package openvpn
 
 import (
 	"crypto/tls"
+	"fmt"
 	"net"
 	"os"
 	"sync"
@@ -36,6 +37,7 @@ type tlsControlChannel struct {
 	wrappedClientKey []byte
 	readChunks       chan []byte
 	closeOnce        sync.Once
+	closeCause       error // first reason the channel closed; set before closed is closed
 	closed           chan struct{}
 	loopWaitGroup    sync.WaitGroup
 	outgoingAccess   sync.Mutex
@@ -151,7 +153,7 @@ func (c *tlsControlChannel) Read(buffer []byte) (int, error) {
 				c.readAccess.Unlock()
 			case <-c.closed:
 				timer.Stop()
-				return 0, net.ErrClosed
+				return 0, c.closedError()
 			case <-timer.C:
 				return 0, os.ErrDeadlineExceeded
 			}
@@ -167,7 +169,7 @@ func (c *tlsControlChannel) Read(buffer []byte) (int, error) {
 			c.readRemainder = chunk
 			c.readAccess.Unlock()
 		case <-c.closed:
-			return 0, net.ErrClosed
+			return 0, c.closedError()
 		}
 	}
 }
@@ -179,7 +181,7 @@ func (c *tlsControlChannel) Write(buffer []byte) (int, error) {
 	}
 	select {
 	case <-c.closed:
-		return 0, net.ErrClosed
+		return 0, c.closedError()
 	default:
 	}
 	packets, err := c.queueOutgoing(buffer)
@@ -441,7 +443,7 @@ func (c *tlsControlChannel) runReader(onDataPackets func([]*proto.Packet)) {
 			if E.IsTimeout(readErr) {
 				continue
 			}
-			c.shutdown()
+			c.shutdownWithError(readErr)
 			return
 		}
 	}
@@ -595,8 +597,22 @@ func (c *tlsControlChannel) newAcknowledgmentPacket() (*proto.Packet, error) {
 	return packet, nil
 }
 
+// closedError is net.ErrClosed joined with the first reason the channel
+// closed, so errors.Is(err, net.ErrClosed) still holds and the log shows why.
+func (c *tlsControlChannel) closedError() error {
+	if c.closeCause != nil {
+		return fmt.Errorf("%w: %w", net.ErrClosed, c.closeCause)
+	}
+	return net.ErrClosed
+}
+
 func (c *tlsControlChannel) shutdown() {
+	c.shutdownWithError(nil)
+}
+
+func (c *tlsControlChannel) shutdownWithError(cause error) {
 	c.closeOnce.Do(func() {
+		c.closeCause = cause
 		if c.rekey != nil {
 			c.rekey.shutdownChannels()
 		}
