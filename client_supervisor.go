@@ -149,7 +149,7 @@ func (c *Client) runSupervisor(ctx context.Context) {
 		if sessionErr == nil {
 			return
 		}
-		retryNow, replacementErr := c.authentication.interceptAuthChallenge(ctx, sessionErr)
+		retryNow, replacementErr := c.authentication.interceptAuthChallenge(ctx, c.options.Authentication, sessionErr)
 		if retryNow {
 			backoff = clientReconnectInitialBackoff
 			continue

@@ -39,6 +39,10 @@ func (s *Server) DroppedIncomingDataPackets() uint64 {
 	return s.droppedIncomingDataPackets.Load()
 }
 
+func (s *Server) AuthenticatedUsername(sourceAddress netip.Addr) string {
+	return s.routes.Username(sourceAddress)
+}
+
 func (s *Server) ReadDataPacket(ctx context.Context) (ServerDataPacket, error) {
 	packetBuffer, err := s.ReadDataPacketBuffer(ctx)
 	if err != nil {
@@ -204,7 +208,7 @@ func (s *Server) prepareServerDataPlane() error {
 	if err != nil {
 		return err
 	}
-	if !pool.HasIPv4() && !pool.HasIPv6() {
+	if !pool.HasIPv4() && !pool.HasIPv6() && len(s.options.Tunnel.UserAddressPools) == 0 {
 		return nil
 	}
 	if pool.HasIPv4() {
@@ -224,6 +228,10 @@ func (s *Server) prepareServerDataPlane() error {
 				return err
 			}
 		}
+	}
+	err = pool.configureAddressRanges(s.options.Tunnel.UserAddressPools)
+	if err != nil {
+		return err
 	}
 	s.ipPool = pool
 	return nil
@@ -254,7 +262,9 @@ func (s *tlsServerSession) outgoingDataPayloads(payloads [][]byte, codec dataCod
 	)
 	outgoingPayloads := make([][][]byte, len(payloads))
 	for i, payload := range payloads {
-		outgoingPayloads[i] = [][]byte{append([]byte{}, clamp.Apply(payload)...)}
+		packet := bytes.Clone(payload)
+		clamp.ApplyInPlace(packet)
+		outgoingPayloads[i] = [][]byte{packet}
 	}
 	return outgoingPayloads
 }

@@ -40,7 +40,7 @@ type clientAuthenticationSession struct {
 	updated                     chan struct{}
 	pendingChallenge            *pendingChallengeState
 	staged                      stagedCredentials
-	sentInteractiveCredentials  bool
+	sentChallengeResponse       bool
 	previousAuthenticationError string
 	closed                      bool
 }
@@ -51,10 +51,10 @@ type clientAuthenticationSession struct {
 // at that point. The record is what every key_method_2_write sends, survives
 // failed attempts and renegotiations, and is dropped only by ssl_purge_auth.
 type stagedCredentials struct {
-	defined     bool
-	interactive bool
-	username    string
-	password    string
+	defined           bool
+	challengeResponse bool
+	username          string
+	password          string
 }
 
 func (c *tlsClient) sessionCredentials(useActiveAuthToken bool) (string, string) {
@@ -65,12 +65,12 @@ func (c *tlsClient) sessionCredentials(useActiveAuthToken bool) (string, string)
 			return c.authentication.noteSentCredentials(username, password, false)
 		}
 	}
-	return c.authentication.noteSentCredentials(staged.username, staged.password, staged.interactive)
+	return c.authentication.noteSentCredentials(staged.username, staged.password, staged.challengeResponse)
 }
 
-func (a *clientAuthenticationSession) noteSentCredentials(username string, password string, interactive bool) (string, string) {
+func (a *clientAuthenticationSession) noteSentCredentials(username string, password string, challengeResponse bool) (string, string) {
 	a.access.Lock()
-	a.sentInteractiveCredentials = interactive
+	a.sentChallengeResponse = challengeResponse
 	a.access.Unlock()
 	return username, password
 }
@@ -81,15 +81,20 @@ func (a *clientAuthenticationSession) loadStagedCredentials() stagedCredentials 
 	return a.staged
 }
 
-func (a *clientAuthenticationSession) stageCredentials(username string, password string, interactive bool) {
+func (a *clientAuthenticationSession) stageCredentials(username string, password string, challengeResponse bool) {
 	a.access.Lock()
 	a.staged = stagedCredentials{
-		defined:     true,
-		interactive: interactive,
-		username:    username,
-		password:    password,
+		defined:           true,
+		challengeResponse: challengeResponse,
+		username:          username,
+		password:          password,
 	}
 	a.access.Unlock()
+}
+
+func isInteractiveUserPassAuth(authentication ClientAuthenticationOptions) bool {
+	return resolveAuthRetryMode(authentication.AuthRetry) == AuthRetryModeInteract &&
+		authentication.StaticChallenge == ""
 }
 
 // Upstream auth_user_pass_setup (ssl.c) runs before every connection attempt but
@@ -105,6 +110,9 @@ func (a *clientAuthenticationSession) acquireSessionCredentials(ctx context.Cont
 	}
 	username, password := options.Username, options.Password
 	if options.StaticChallenge == "" {
+		if isInteractiveUserPassAuth(options) && password == "" {
+			return a.acquireInteractiveUserPass(ctx, username)
+		}
 		a.stageCredentials(username, password, false)
 		return nil
 	}
@@ -134,7 +142,30 @@ func (a *clientAuthenticationSession) acquireSessionCredentials(ctx context.Cont
 	return nil
 }
 
-func (a *clientAuthenticationSession) interceptAuthChallenge(ctx context.Context, sessionErr error) (bool, error) {
+func (a *clientAuthenticationSession) acquireInteractiveUserPass(ctx context.Context, username string) error {
+	for {
+		response, err := a.awaitChallengeResponse(ctx, Challenge{
+			Kind:     ChallengeCredentials,
+			Username: username,
+		})
+		if err != nil {
+			return err
+		}
+		if response.Username != "" {
+			username = response.Username
+		}
+		if username == "" || response.Password == "" {
+			a.access.Lock()
+			a.previousAuthenticationError = "username and password are required"
+			a.access.Unlock()
+			continue
+		}
+		a.stageCredentials(username, response.Password, false)
+		return nil
+	}
+}
+
+func (a *clientAuthenticationSession) interceptAuthChallenge(ctx context.Context, options ClientAuthenticationOptions, sessionErr error) (bool, error) {
 	challengeErr, isChallenge := E.Cast[*AuthChallengeError](sessionErr)
 	reason := ErrAuthenticationFailed.Error()
 	if !isChallenge {
@@ -151,19 +182,31 @@ func (a *clientAuthenticationSession) interceptAuthChallenge(ctx context.Context
 			reason = terminal.Reason
 		}
 	}
+	interactiveUserPass := !isChallenge && isInteractiveUserPassAuth(options)
 	// Upstream receive_auth_failed (push.c) purges auth_user_pass before storing
 	// a challenge, so auth_user_pass_setup cannot reuse rejected credentials.
 	a.access.Lock()
-	if !isChallenge && !a.sentInteractiveCredentials {
+	if !isChallenge && !interactiveUserPass && !a.sentChallengeResponse {
 		a.access.Unlock()
 		return false, nil
 	}
 	rejectedUsername := a.staged.username
 	a.staged = stagedCredentials{}
-	if a.sentInteractiveCredentials {
+	if interactiveUserPass || a.sentChallengeResponse {
 		a.previousAuthenticationError = reason
 	}
 	a.access.Unlock()
+	if interactiveUserPass {
+		username := rejectedUsername
+		if username == "" {
+			username = options.Username
+		}
+		err := a.acquireInteractiveUserPass(ctx, username)
+		if err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	if !isChallenge {
 		return true, nil
 	}
@@ -203,9 +246,9 @@ func resolveAuthTokenCredentials(options ClientAuthenticationOptions, configurat
 		}
 		return username, configuration.AuthToken, true
 	}
-	username := options.Username
+	username := stagedUsername
 	if username == "" {
-		username = stagedUsername
+		username = options.Username
 	}
 	if username == "" {
 		return "", "", false

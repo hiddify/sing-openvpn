@@ -131,7 +131,7 @@ func (a *clientAuthenticationSession) updateChallengeDeadline(owner any, deadlin
 
 func (a *clientAuthenticationSession) noteChallengeResponseSubmitted() {
 	a.access.Lock()
-	a.sentInteractiveCredentials = true
+	a.sentChallengeResponse = true
 	a.access.Unlock()
 }
 

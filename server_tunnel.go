@@ -11,23 +11,22 @@ func (s *tlsServerSession) allocateAndRegisterTunnelAddress() error {
 	if !parent.options.Authentication.DuplicateCN {
 		stickyIdentity = s.authenticatedIdentity
 	}
-	identity := s.peerIdentity() //H
 	if parent.ipPool.HasIPv4() && !s.ifconfigInet4.IsValid() {
-		lease, err := parent.ipPool.AllocateIPv4ForIdentity(stickyIdentity)
+		lease, err := parent.ipPool.AllocateIPv4(s.authenticatedUsername, stickyIdentity)
 		if err != nil {
 			return err
 		}
 		s.ifconfigInet4 = lease.Client
 		s.ifconfigPeer4 = lease.Peer
-		parent.routes.registerPeer(lease.Client, s, identity) //H
+		parent.routes.Register(lease.Client, s.authenticatedUsername, s.tlsPeerSession, s.outboundQueue)
 	}
 	if parent.ipPool.HasIPv6() && !s.ifconfigInet6.IsValid() {
-		address, err := parent.ipPool.AllocateIPv6ForIdentity(stickyIdentity)
+		address, err := parent.ipPool.AllocateIPv6(s.authenticatedUsername, stickyIdentity)
 		if err != nil {
 			return err
 		}
 		s.ifconfigInet6 = address
-		parent.routes.registerPeer(address, s, identity) //H
+		parent.routes.Register(address, s.authenticatedUsername, s.tlsPeerSession, s.outboundQueue)
 	}
 	return nil
 }

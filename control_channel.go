@@ -2,13 +2,13 @@ package openvpn
 
 import (
 	"crypto/tls"
-	"fmt"
 	"net"
 	"os"
 	"sync"
 	"time"
 
 	"github.com/sagernet/sing-openvpn/proto"
+	"github.com/sagernet/sing-tun/gtcpip/header"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
@@ -37,7 +37,6 @@ type tlsControlChannel struct {
 	wrappedClientKey []byte
 	readChunks       chan []byte
 	closeOnce        sync.Once
-	closeCause       error // first reason the channel closed; set before closed is closed
 	closed           chan struct{}
 	loopWaitGroup    sync.WaitGroup
 	outgoingAccess   sync.Mutex
@@ -153,7 +152,7 @@ func (c *tlsControlChannel) Read(buffer []byte) (int, error) {
 				c.readAccess.Unlock()
 			case <-c.closed:
 				timer.Stop()
-				return 0, c.closedError()
+				return 0, net.ErrClosed
 			case <-timer.C:
 				return 0, os.ErrDeadlineExceeded
 			}
@@ -169,7 +168,7 @@ func (c *tlsControlChannel) Read(buffer []byte) (int, error) {
 			c.readRemainder = chunk
 			c.readAccess.Unlock()
 		case <-c.closed:
-			return 0, c.closedError()
+			return 0, net.ErrClosed
 		}
 	}
 }
@@ -181,7 +180,7 @@ func (c *tlsControlChannel) Write(buffer []byte) (int, error) {
 	}
 	select {
 	case <-c.closed:
-		return 0, c.closedError()
+		return 0, net.ErrClosed
 	default:
 	}
 	packets, err := c.queueOutgoing(buffer)
@@ -266,11 +265,11 @@ func acknowledgmentArrayLength(acknowledgmentCount int) int {
 }
 
 func controlChannelDatagramOverhead(remoteAddress net.Addr) int {
-	ipHeaderSize := ipv6HeaderLength
+	ipHeaderSize := header.IPv6MinimumSize
 	if remoteAddress != nil && M.SocksaddrFromNet(remoteAddress).Addr.Is4() {
-		ipHeaderSize = ipv4HeaderMinLength
+		ipHeaderSize = header.IPv4MinimumSize
 	}
-	return ipHeaderSize + udpHeaderLength
+	return ipHeaderSize + header.UDPMinimumSize
 }
 
 // Upstream control_packet_needs_wkc keeps the wrapped client key on reliable
@@ -443,7 +442,7 @@ func (c *tlsControlChannel) runReader(onDataPackets func([]*proto.Packet)) {
 			if E.IsTimeout(readErr) {
 				continue
 			}
-			c.shutdownWithError(readErr)
+			c.shutdown()
 			return
 		}
 	}
@@ -597,22 +596,8 @@ func (c *tlsControlChannel) newAcknowledgmentPacket() (*proto.Packet, error) {
 	return packet, nil
 }
 
-// closedError is net.ErrClosed joined with the first reason the channel
-// closed, so errors.Is(err, net.ErrClosed) still holds and the log shows why.
-func (c *tlsControlChannel) closedError() error {
-	if c.closeCause != nil {
-		return fmt.Errorf("%w: %w", net.ErrClosed, c.closeCause)
-	}
-	return net.ErrClosed
-}
-
 func (c *tlsControlChannel) shutdown() {
-	c.shutdownWithError(nil)
-}
-
-func (c *tlsControlChannel) shutdownWithError(cause error) {
 	c.closeOnce.Do(func() {
-		c.closeCause = cause
 		if c.rekey != nil {
 			c.rekey.shutdownChannels()
 		}
