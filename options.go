@@ -114,6 +114,9 @@ type ClientAuthenticationOptions struct {
 	AuthRetry           string
 	StaticChallenge     string
 	StaticChallengeEcho bool
+	// RefusedGrace is how long after a session of the same credentials ended a refused login is
+	// retried instead of final; 0 is DefaultRefusedGrace, negative none (h_session_hold.go)
+	RefusedGrace time.Duration //H
 }
 
 type ClientPullOptions struct {

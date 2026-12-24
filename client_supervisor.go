@@ -157,6 +157,7 @@ func (c *Client) runSupervisor(ctx context.Context) {
 		if replacementErr != nil {
 			sessionErr = replacementErr
 		}
+		sessionErr = c.refusedWhileHeld(sessionErr) //H
 		if classifyClientSessionError(sessionErr) == clientSessionErrorTerminal {
 			c.setTerminalError(sessionErr)
 			return
@@ -252,6 +253,7 @@ func (c *Client) runSession(ctx context.Context, remote clientRemote, reconnecti
 			c.options.Logger.InfoContext(ctx, "tunnel established to ", remote.address, " over ", remote.remote.Protocol)
 		}
 	}
+	defer c.holdSession()() //H
 	c.authentication.clearPreviousAuthFailure()
 	if c.isSuspended() {
 		session.Fail(ErrClientSuspended)
