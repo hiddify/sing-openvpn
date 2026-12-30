@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/sagernet/sing-openvpn/proto"
 	"github.com/sagernet/sing/common/buf"
 	E "github.com/sagernet/sing/common/exceptions"
 )
@@ -115,7 +116,7 @@ func NewClient(options ClientOptions) (*Client, error) {
 	}
 	if mode == ModeTLS {
 		if options.Timing.TLSTimeout == 0 {
-			options.Timing.TLSTimeout = tlsHandshakeRetryInitial
+			options.Timing.TLSTimeout = proto.InitialRetransmissionTimeout
 		}
 		if options.Timing.HandWindow == 0 {
 			options.Timing.HandWindow = tlsHandshakeTotalDuration

@@ -132,13 +132,7 @@ func (s *tlsPeerSession) beginSoftReset(keyID uint8) (*tlsRenegotiationState, bo
 		done:               make(chan struct{}),
 		status:             tlsRenegotiationNegotiating,
 	}
-	state.channel = newTLSControlChannel(
-		s.packetConnection,
-		stateManager,
-		s.protection,
-		nil,
-		nil,
-	)
+	state.channel = s.newTLSControlChannel(stateManager, nil, nil)
 	err := s.controlChannel.registerRenegotiationChannel(keyID, state.channel)
 	if err == nil {
 		s.renegotiations[keyID] = state

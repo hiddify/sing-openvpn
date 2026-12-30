@@ -67,6 +67,7 @@ func (s *tlsServer) newSession(packetConnection proto.PacketConnection) *tlsServ
 			dataTransportHeaderSize: dataTransportHeaderSize(s.parent.protocol),
 			authDeferredWindow:      authDeferredExpireWindow(handshakeWindow, s.parent.options.Timing.RenegotiationInterval),
 			handshakeWindow:         handshakeWindow,
+			tlsTimeout:              proto.InitialRetransmissionTimeout,
 		},
 		server:            s,
 		sessionContext:    sessionContext,
@@ -199,10 +200,8 @@ func (s *tlsServerSession) runWithCookieResponse(cookieResponse *proto.Packet, p
 }
 
 func (s *tlsServerSession) runTLSHandshake(initialControlPacket *proto.Packet) error {
-	controlChannel := newTLSControlChannel(
-		s.packetConnection,
+	controlChannel := s.newTLSControlChannel(
 		s.sessionManager,
-		s.protection,
 		s.handleIncomingDataPackets,
 		s.handleIncomingSoftReset,
 	)

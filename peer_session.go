@@ -49,6 +49,7 @@ type tlsPeerSession struct {
 	// must_negotiate = now + session->opt->handshake_window, and tls_process
 	// fails the key_state once now passes it before S_ACTIVE.
 	handshakeWindow time.Duration
+	tlsTimeout      time.Duration
 	lifecycleAccess sync.Mutex
 	closed          bool
 	messages        *dataChannelMessageSender

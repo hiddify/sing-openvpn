@@ -60,6 +60,7 @@ func newTLSClient(parent *Client, useActiveAuthToken bool, remote clientRemote) 
 			dataTransportHeaderSize: dataTransportHeaderSize(remote.remote.Protocol),
 			authDeferredWindow:      authDeferredExpireWindow(parent.options.Timing.HandWindow, parent.options.Timing.RenegotiationInterval),
 			handshakeWindow:         parent.options.Timing.HandWindow,
+			tlsTimeout:              parent.options.Timing.TLSTimeout,
 		},
 		parent:             parent,
 		remote:             remote,
@@ -257,10 +258,8 @@ func (c *tlsClient) Start() error {
 	keepalive.markActivity(true, true)
 	c.keepalive = keepalive
 
-	controlChannel := newTLSControlChannel(
-		c.packetConnection,
+	controlChannel := c.newTLSControlChannel(
 		c.sessionManager,
-		c.protection,
 		c.handleIncomingDataPackets,
 		c.tlsPeerSession.handleIncomingSoftReset,
 	)
@@ -431,7 +430,7 @@ func (c *tlsClient) handshakeReset(handshakeDeadline time.Time) (*proto.Packet, 
 	if writeErr != nil {
 		return nil, writeErr
 	}
-	currentRetryTimeout := c.parent.options.Timing.TLSTimeout
+	currentRetryTimeout := c.tlsTimeout
 	nextRetryTime := time.Now().Add(currentRetryTimeout)
 	for time.Now().Before(handshakeDeadline) {
 		readDeadline := nextRetryTime
@@ -452,7 +451,7 @@ func (c *tlsClient) handshakeReset(handshakeDeadline time.Time) (*proto.Packet, 
 				return nil, retransmitErr
 			}
 			// Upstream reliable_schedule_packet uses doubling-with-cap.
-			currentRetryTimeout = min(currentRetryTimeout*2, tlsHandshakeRetryMaximum)
+			currentRetryTimeout = min(currentRetryTimeout*2, proto.MaximumRetransmissionTimeout)
 			nextRetryTime = time.Now().Add(currentRetryTimeout)
 			continue
 		}
