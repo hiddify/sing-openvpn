@@ -50,6 +50,8 @@ type tlsServerSession struct {
 	authenticatedIdentity        string
 	connected                    bool
 	finishOnce                   sync.Once
+	claimedUsername              atomic.Pointer[string] //H: from before it is checked, see h_users.go
+	ended                        atomic.Bool            //H
 	finishDone                   chan struct{}
 }
 
@@ -458,6 +460,7 @@ func (s *tlsServerSession) verifyUserPass(ctx context.Context, message tlsKeyMet
 	if authenticator == nil {
 		return nil
 	}
+	s.claimedUsername.Store(&message.Username) //H
 	err := authenticator(ctx, message.Username, message.Password)
 	if err != nil {
 		return err
