@@ -28,7 +28,7 @@ func (s *tlsServerSession) allocateAndRegisterTunnelAddress() error {
 		s.ifconfigInet6 = address
 		parent.routes.Register(address, s.authenticatedUsername, s.tlsPeerSession, s.outboundQueue)
 	}
-	return nil
+	return s.checkAddresses() //H
 }
 
 func (s *tlsServerSession) releaseDataPlane() {
